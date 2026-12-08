@@ -150,11 +150,41 @@ network). Open the file directly in a browser, or for fully offline use download
 
 ## Citing
 
-This repository is maintained by the author of the paper. If the code is useful
-in your work, please cite the paper above; `CITATION.cff`
-carries the reference in machine-readable form (GitHub shows a "Cite this
-repository" button from it).
+If you use this code, the browser calculator, or the figures in your work, please cite the accompanying paper:
+
+> Y. Wang, "Steady isothermal flow of a Carreau–Yasuda model fluid in a straight circular tube," *Journal of Non-Newtonian Fluid Mechanics* **310** (2022) 104937. <https://doi.org/10.1016/j.jnnfm.2022.104937>
+
+```bibtex
+@article{Wang2022CarreauYasudaPipe,
+  author  = {Wang, Yanwei},
+  title   = {Steady isothermal flow of a {Carreau--Yasuda} model fluid in a straight circular tube},
+  journal = {Journal of Non-Newtonian Fluid Mechanics},
+  volume  = {310},
+  pages   = {104937},
+  year    = {2022},
+  doi     = {10.1016/j.jnnfm.2022.104937}
+}
+```
+
+To cite the software itself, use the **Cite this repository** button on this page (from [`CITATION.cff`](CITATION.cff)), or:
+
+```bibtex
+@software{Wang2026cypipeflow,
+  author  = {Wang, Yanwei},
+  title   = {cy\_pipeflow: analytical {Hagen--Poiseuille} flow of a {Carreau--Yasuda} fluid},
+  version = {1.0.0},
+  year    = {2026},
+  url     = {https://github.com/ktwyw/carreau-yasuda-pipe-flow}
+}
+```
+
+## Author
+
+**Yanwei Wang**, Department of Chemical and Materials Engineering, School of Engineering, Nazarbayev University, Astana, Kazakhstan · yanwei.wang@nu.edu.kz · [GitHub @ktwyw](https://github.com/ktwyw) · [ORCID 0000-0002-8488-9833](https://orcid.org/0000-0002-8488-9833)
+
+Related: [carreau-yasuda-determinant-fit](https://github.com/ktwyw/carreau-yasuda-determinant-fit), [herschel-bulkley-determinant-fit](https://github.com/ktwyw/herschel-bulkley-determinant-fit), [hassager2021-filament-stretching](https://github.com/ktwyw/hassager2021-filament-stretching), [publication-figures](https://github.com/ktwyw/publication-figures)
 
 ## License
 
-MIT License, Copyright (c) 2026 Yanwei Wang. See `LICENSE`.
+- Code (`cy_pipeflow/`, `scripts/`, `web/`, `tests/`): [MIT](LICENSE).
+- Rendered figures in `figures/`: [CC BY 4.0](DATA_LICENSE.md).

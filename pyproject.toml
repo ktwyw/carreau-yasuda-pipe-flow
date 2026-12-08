@@ -7,7 +7,7 @@ name = "cy_pipeflow"
 version = "1.0.0"
 description = "Analytical Hagen-Poiseuille flow of a shear-thinning Carreau-Yasuda fluid (Wang, JNNFM 310 (2022) 104937)"
 readme = "README.md"
-authors = [{ name = "Yanwei Wang" }]
+authors = [{ name = "Yanwei Wang", email = "yanwei.wang@nu.edu.kz" }]
 requires-python = ">=3.9"
 license = "MIT"
 license-files = ["LICENSE"]
