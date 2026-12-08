@@ -17,28 +17,47 @@ of equal flow rate for comparison), the local shear rate and the local
 viscosity.  Integral quantities are printed to the terminal.
 """
 
+from __future__ import annotations
+
 import argparse
+import os
+import sys
 
 import numpy as np
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-from _cli import add_fluid_arguments, fluid_from_args, fluid_label
-from cy_pipeflow import velocity_profile, reduced_parameters, r_tilde, w
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+_REPO_ROOT = os.path.abspath(os.path.join(_SCRIPT_DIR, ".."))
+for _p in (_SCRIPT_DIR, _REPO_ROOT):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+from _cli import add_fluid_arguments, fluid_from_args, fluid_label, validate_positive  # noqa: E402
+from _style import (  # noqa: E402
+    BLUE, CRIMSON, INK, SLATE, TEAL, TINT_BLUE, TINT_RED,
+    add_panel_badge, apply_journal_style, clean_axes,
+)
+from cy_pipeflow import ReducedParameters, velocity_profile, w  # noqa: E402
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     add_fluid_arguments(p)
     p.add_argument("--G", type=float, required=True, help="pressure drop per unit length [Pa/m]")
-    p.add_argument("--points", type=int, default=400, help="number of points in s")
+    p.add_argument("--points", type=int, default=400, help="number of points in s (>= 2)")
     p.add_argument("--terms", action="store_true",
                    help="add a panel with 1 - s r(s), w(s), r(s) vs s (Fig. 3(a) style)")
     p.add_argument("--out", default="velocity_profile.png", help="output figure")
     p.add_argument("--csv", default=None, help="optional CSV output of the profile")
-    p.add_argument("--dpi", type=int, default=180)
+    p.add_argument("--dpi", type=int, default=240)
     args = p.parse_args()
+
+    validate_positive(p, args.radius, "--radius")
+    validate_positive(p, args.G, "--G")
+    if args.points < 2:
+        p.error(f"--points must be at least 2 (got {args.points})")
 
     fluid = fluid_from_args(args)
     R, G = args.radius, args.G
@@ -63,54 +82,79 @@ def main():
                    header="s,r[m],u[m/s],gamma_dot[1/s],eta[Pa s],tau[Pa],r_tilde,u_tilde")
         print(f"Wrote {args.csv}")
 
+    apply_journal_style()
     ncol = 4 if args.terms else 3
-    fig, axes = plt.subplots(1, ncol, figsize=(4.2 * ncol, 4.2))
+    fig, axes = plt.subplots(1, ncol, figsize=(4.0 * ncol, 4.1))
     ax_u, ax_g, ax_e = axes[:3]
     rmm = prof.r * 1e3
 
-    # full-diameter velocity profile and the Newtonian parabola of equal Q
-    ax_u.plot(np.r_[-rmm[::-1], rmm], np.r_[prof.u[::-1], prof.u], "-", color="firebrick",
-              lw=2.2, label="Carreau–Yasuda, Eq. (22)")
-    rr = np.linspace(-R, R, 201)
-    ax_u.plot(rr * 1e3, 2 * res.u_avg * (1 - (rr / R) ** 2), "--", color="grey", lw=1.3,
-              label="Newtonian, same Q")
-    ax_u.set_xlabel(r"$r$  [mm]")
-    ax_u.set_ylabel(r"$u(r)$  [m/s]")
-    ax_u.set_ylim(bottom=0)
-    ax_u.legend(frameon=False, fontsize=8)
+    # Full-diameter velocity profile (without duplicating r = 0)
+    r_full = np.r_[-rmm[::-1], rmm[1:]]
+    u_full = np.r_[prof.u[::-1], prof.u[1:]]
+    rr = np.linspace(-R, R, 301)
+    u_newt = 2.0 * res.u_avg * (1.0 - (rr / R) ** 2)
 
-    ax_g.plot(rmm, prof.gamma, color="navy", lw=2)
-    ax_g.set_xlabel(r"$r$  [mm]")
-    ax_g.set_ylabel(r"$\dot\gamma(r)$  [s$^{-1}$]")
+    ax_u.fill_between(r_full, 0.0, u_full, color=TINT_RED, alpha=0.55, zorder=1)
+    ax_u.plot(rr * 1e3, u_newt, "--", color=SLATE, lw=1.4, label="Newtonian, same $Q$", zorder=2)
+    ax_u.plot(r_full, u_full, "-", color=CRIMSON, lw=2.4, label="Carreau–Yasuda, Eq. (22)", zorder=3)
+    ax_u.set_xlim(-R * 1e3, R * 1e3)
+    ax_u.set_ylim(bottom=0, top=max(float(np.max(u_newt)), float(res.u_max)) * 1.12)
+    ax_u.set_xlabel(r"Radial position, $r\ [\mathrm{mm}]$")
+    ax_u.set_ylabel(r"Axial velocity, $u(r)\ [\mathrm{m/s}]$")
+    ax_u.legend(loc="lower center", fontsize=8.1)
+    add_panel_badge(ax_u, "(a)")
+
+    ax_g.fill_between(rmm, 0.0, prof.gamma, color=TINT_BLUE, alpha=0.55, zorder=1)
+    ax_g.plot(rmm, prof.gamma, color=BLUE, lw=2.3, zorder=3)
+    ax_g.set_xlim(0, R * 1e3)
     ax_g.set_ylim(bottom=0)
+    ax_g.set_xlabel(r"Radial position, $r\ [\mathrm{mm}]$")
+    ax_g.set_ylabel(r"Local shear rate, $\dot\gamma(r)\ [\mathrm{s}^{-1}]$")
+    add_panel_badge(ax_g, "(b)")
 
-    ax_e.semilogy(rmm, prof.eta, color="darkgreen", lw=2)
-    ax_e.set_xlabel(r"$r$  [mm]")
-    ax_e.set_ylabel(r"$\eta(r)$  [Pa·s]")
+    ax_e.semilogy(rmm, prof.eta, color=TEAL, lw=2.3, zorder=3)
+    ax_e.axhline(fluid.eta0, color=SLATE, ls=":", lw=1.0, zorder=2)
+    ax_e.set_xlim(0, R * 1e3)
+    ax_e.set_xlabel(r"Radial position, $r\ [\mathrm{mm}]$")
+    ax_e.set_ylabel(r"Local viscosity, $\eta(r)\ [\mathrm{Pa\cdot s}]$")
+    add_panel_badge(ax_e, "(c)")
 
     if args.terms:
-        rp = reduced_parameters(G, R, fluid)
+        rp = ReducedParameters(
+            gamma_wall=res.gamma_wall,
+            eta_wall=res.eta_wall,
+            eta0_t=fluid.eta0 / res.eta_wall,
+            etainf_t=fluid.eta_inf / res.eta_wall,
+            lam_t=fluid.lam * res.gamma_wall,
+        )
         s = prof.s
-        rt = r_tilde(s, rp, fluid)
+        rt = prof.r_tilde
         ws = w(s, rp, fluid)
         ax_t = axes[3]
-        ax_t.plot(s, 1 - s * rt, "k-", lw=1.8, label=r"$1 - s\,\tilde r(s)$")
-        ax_t.plot(s, ws, "b-", lw=1.8, label=r"$w(s)$")
-        ax_t.plot(s, rt, "r-", lw=1.8, label=r"$\tilde r(s)$")
-        ax_t.fill_between(s, ws, 1 - s * rt, color="lightblue", alpha=0.6)
-        ax_t.set_xlabel(r"$s = \dot\gamma/\dot\gamma_{\rm wall}$")
-        ax_t.set_ylim(0, 1.02)
-        ax_t.legend(frameon=False, fontsize=8)
-        ax_t.set_title("terms of Eq. (22)", fontsize=10)
+        ax_t.fill_between(s, ws, 1.0 - s * rt, color=TINT_BLUE, alpha=0.8, zorder=1)
+        ax_t.plot(s, 1.0 - s * rt, color=INK, lw=1.9, label=r"$1 - s\,\tilde r(s)$", zorder=3)
+        ax_t.plot(s, ws, color=BLUE, lw=1.9, label=r"$w(s)$", zorder=3)
+        ax_t.plot(s, rt, color=CRIMSON, lw=1.9, label=r"$\tilde r(s)$", zorder=3)
+        ax_t.set_xlim(0, 1.0)
+        ax_t.set_ylim(0, 1.03)
+        ax_t.set_xlabel(r"Reduced shear rate, $s = \dot\gamma/\dot\gamma_{\rm wall}$")
+        ax_t.set_ylabel("Terms of Eq. (22)")
+        ax_t.legend(loc="lower left", fontsize=8.0)
+        add_panel_badge(ax_t, "(d)")
 
-    for ax in axes:
-        ax.grid(True, alpha=0.3)
-    fig.suptitle(f"G = {G/1e6:g} MPa/m, R = {R*1e3:g} mm, "
-                 rf"$\dot\gamma_{{\rm wall}}$ = {res.gamma_wall:.4g} s$^{{-1}}$, "
-                 f"Q = {res.Q*1e6:.4g} mL/s, $u_{{\\max}}/u_{{\\rm avg}}$ = {res.ratio:.3f}\n"
-                 f"{fluid_label(fluid)}", fontsize=10)
+    for i, ax in enumerate(axes):
+        clean_axes(ax, grid=True, minor_grid=(i == 2))
+
+    fig.suptitle(
+        rf"$G = {G/1e6:g}\ \mathrm{{MPa/m}},\ R = {R*1e3:g}\ \mathrm{{mm}},\ "
+        rf"\dot\gamma_{{\rm wall}} = {res.gamma_wall:.4g}\ \mathrm{{s}}^{{-1}},\ "
+        rf"Q = {res.Q*1e6:.4g}\ \mathrm{{mL/s}},\ u_{{\max}}/u_{{\rm avg}} = {res.ratio:.3f}$"
+        f"\n{fluid_label(fluid)}",
+        fontsize=10.5, y=1.03,
+    )
     fig.tight_layout()
-    fig.savefig(args.out, dpi=args.dpi)
+    fig.savefig(args.out, dpi=args.dpi, bbox_inches="tight", pad_inches=0.12)
+    plt.close(fig)
     print(f"Wrote {args.out}")
 
 
