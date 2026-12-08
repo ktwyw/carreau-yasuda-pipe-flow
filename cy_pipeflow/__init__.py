@@ -8,6 +8,7 @@ Quick start
 >>> fluid = CarreauYasuda(eta0=1400.0, eta_inf=0.0, lam=1.6, n=0.2, a=1.25)
 >>> res = solve_pipe_flow(G=0.6e6, R=0.01, fluid=fluid)   # G in Pa/m, R in m
 >>> round(res.Q * 1e6, 3)          # flow rate in mL/s
+116.935
 """
 
 from .model import (

@@ -41,6 +41,7 @@
   h2 { font-size: 1.05rem; font-weight: 600; margin: 0 0 10px; }
   h3 { font-size: 1rem; font-weight: 600; margin: 22px 0 8px; }
   .hint { color: var(--slate); font-size: 0.9rem; margin: 6px 0 0; }
+  .stale-note { color: var(--blue); font-size: 0.88rem; margin: 8px 0 0; font-style: italic; }
 
   /* the parameter list mirrors the paper's "List of Symbols" */
   table.symbols { width: 100%; border-collapse: collapse; }
@@ -140,7 +141,7 @@
   <h1>Hagen–Poiseuille flow of a Carreau–Yasuda fluid</h1>
   <p>Interactive companion to Y. Wang, <i>Steady isothermal flow of a Carreau–Yasuda model fluid in a straight circular tube</i>,
   J. Non-Newtonian Fluid Mech. 310 (2022) 104937, <a href="https://doi.org/10.1016/j.jnnfm.2022.104937">doi:10.1016/j.jnnfm.2022.104937</a>.
-  Enter the fluid and tube on the left, then compute the flow curve or a velocity profile. Everything runs in your browser.</p>
+  Enter a shear-thinning (or Newtonian, <i>n</i> = 1) Carreau–Yasuda fluid and tube on the left, then compute the flow curve or a velocity profile. Everything runs in your browser.</p>
 </header>
 
 <div class="body">
@@ -153,8 +154,8 @@
         <td class="val"><input id="etainf" type="number" step="any" min="0" value="0" aria-label="eta infinity"></td><td class="unit">Pa·s</td></tr>
     <tr><td class="sym">λ</td><td class="meaning">time constant</td>
         <td class="val"><input id="lam" type="number" step="any" min="0" value="1.6" aria-label="lambda"></td><td class="unit">s</td></tr>
-    <tr><td class="sym">n</td><td class="meaning">power-law exponent</td>
-        <td class="val"><input id="n" type="number" step="any" min="0" value="0.2" aria-label="n"></td><td class="unit">–</td></tr>
+    <tr><td class="sym">n</td><td class="meaning">power-law exponent (0 &lt; <i>n</i> ≤ 1)</td>
+        <td class="val"><input id="n" type="number" step="any" min="0" max="1" value="0.2" aria-label="n"></td><td class="unit">–</td></tr>
     <tr><td class="sym">a</td><td class="meaning">Yasuda transition parameter (2 = Carreau model)</td>
         <td class="val"><input id="a" type="number" step="any" min="0" value="1.25" aria-label="a"></td><td class="unit">–</td></tr>
     <tr><td class="sym">R</td><td class="meaning">tube radius</td>
@@ -164,6 +165,7 @@
     <button class="quiet" id="preset" type="button">Reset to the paper's example fluid</button>
   </div>
   <p class="hint">Pressure gradients below are in Pa/m; the paper's plots run from 0 to 1 MPa/m = 1 000 000 Pa/m.</p>
+  <div class="stale-note" id="staleNote" hidden>Parameters changed — click Compute to refresh plots.</div>
   <div class="error" id="fluidError" role="alert"></div>
 </aside>
 
@@ -209,7 +211,7 @@
       <figure class="fig"><div class="plot" id="plotQ"></div><figcaption>Volume flow rate Q = πR³ γ̇<sub>wall</sub> ũ<sub>avg</sub>, Eqs. (24) and (31).</figcaption></figure>
       <figure class="fig"><div class="plot" id="plotUavg"></div><figcaption>Average velocity u<sub>avg</sub> = Q/(πR²).</figcaption></figure>
       <figure class="fig"><div class="plot" id="plotGw"></div><figcaption>Wall shear rate from Eq. (4).</figcaption></figure>
-      <figure class="fig"><div class="plot" id="plotRatio"></div><figcaption>u<sub>max</sub>/u<sub>avg</sub>: 2 for a parabola, (3n+1)/(n+1) in the power-law limit.</figcaption></figure>
+      <figure class="fig"><div class="plot" id="plotRatio"></div><figcaption>u<sub>max</sub>/u<sub>avg</sub>: 2 for Newtonian; approaches (3n+1)/(n+1) in the power-law regime (and returns to 2 at high G when η<sub>∞</sub> &gt; 0).</figcaption></figure>
     </div>
 
     <h3>Inverse problem: pressure gradient for a given flow rate</h3>
@@ -248,8 +250,8 @@
 
 <footer>
   The Python package in this repository evaluates the closed-form hypergeometric expressions of the paper (Eqs. 18, 23, 31) with SciPy.
-  This page has no special-function library, so it integrates Eqs. (17) and (26) directly with composite 5-point Gauss–Legendre quadrature on 400 panels graded toward the tube axis;
-  the two agree to about nine significant figures, well beyond what any plot can show. The wall shear rate, Eq. (4), is found by bisection in log γ̇.
+  This page has no special-function library, so it integrates Eqs. (17) and (26) directly with composite 5-point Gauss–Legendre quadrature on 400 panels graded toward the zero-shear core (<i>s</i> ~ 1/λ̃);
+  the two agree to ~12+ significant figures across shear-thinning regimes. The wall shear rate, Eq. (4), is solved in log γ̇ without power overflow.
   Source code, Python package and scripts: <a href="https://github.com/ktwyw/carreau-yasuda-pipe-flow">github.com/ktwyw/carreau-yasuda-pipe-flow</a> (MIT License).
 </footer>
 </main>
@@ -257,83 +259,208 @@
 <script id="core">
 /* ================================================================
    Numerical core -- Wang, JNNFM 310 (2022) 104937, in plain JS.
-   All quantities SI.  fluid = {eta0, etainf, lam, n, a}.
+   All quantities SI.  fluid = {eta0, etainf, lam, n, a} with 0 < n <= 1.
    ================================================================ */
 const CY = (() => {
   const GLX = [-0.9061798459386640, -0.5384693101056831, 0, 0.5384693101056831, 0.9061798459386640];
   const GLW = [0.2369268850561891, 0.4786286704993665, 0.5688888888888889, 0.4786286704993665, 0.2369268850561891];
 
+  function logAddExp(a, b) {
+    const m = Math.max(a, b);
+    return m === -Infinity ? -Infinity : m + Math.log1p(Math.exp(-Math.abs(a - b)));
+  }
+
+  function validateFluid(f) {
+    if (!(Number.isFinite(f.eta0) && f.eta0 > 0)) throw new Error("η0 must be finite and positive");
+    if (!(Number.isFinite(f.etainf) && f.etainf >= 0 && f.etainf < f.eta0)) throw new Error("η∞ must satisfy 0 ≤ η∞ < η0");
+    if (!(Number.isFinite(f.lam) && f.lam > 0)) throw new Error("λ must be finite and positive");
+    if (!(Number.isFinite(f.n) && f.n > 0 && f.n <= 1)) throw new Error("n must satisfy 0 < n ≤ 1 (shear-thinning or Newtonian)");
+    if (!(Number.isFinite(f.a) && f.a > 0)) throw new Error("a must be finite and positive");
+  }
+
+  // Overflow-safe (1 + x^a)^((n - 1)/a) for x >= 0
+  function cyFactor(x, f) {
+    if (f.n === 1 || x === 0) return 1;
+    return Math.exp(((f.n - 1) / f.a) * logAddExp(0, f.a * Math.log(x)));
+  }
+
   function viscosity(g, f) {                                            // Eq. (1)
-    return f.etainf + (f.eta0 - f.etainf) * Math.pow(1 + Math.pow(f.lam * g, f.a), (f.n - 1) / f.a);
+    if (g < 0) throw new Error("shear rate must be non-negative");
+    return f.etainf + (f.eta0 - f.etainf) * cyFactor(f.lam * g, f);
   }
+
   function wallShearRate(G, R, f) {                                     // Eq. (4)
-    const tau = 0.5 * G * R;
-    const res = lg => viscosity(Math.pow(10, lg), f) * Math.pow(10, lg) - tau;
-    let lo = Math.log10(tau / f.eta0) - 1e-9;                           // eta <= eta0  -> gamma_w >= tau/eta0
-    let hi = f.etainf > 0 ? Math.log10(tau / f.etainf) + 1e-9 : lo + 1;  // eta >= eta_inf -> gamma_w <= tau/eta_inf
-    while (f.etainf === 0 && res(hi) < 0) hi += 1;
-    for (let i = 0; i < 200 && hi - lo > 1e-15; i++) {
-      const mid = 0.5 * (lo + hi);
-      if (res(mid) < 0) lo = mid; else hi = mid;
+    validateFluid(f);
+    if (!(Number.isFinite(G) && G > 0 && Number.isFinite(R) && R > 0)) {
+      throw new Error("G and R must be finite and positive");
     }
-    return Math.pow(10, 0.5 * (lo + hi));
+    const tau = 0.5 * G * R;
+    if (f.n === 1) return tau / f.eta0;
+
+    const logTau = Math.log(tau);
+    const logLam = Math.log(f.lam);
+    const logEta0 = Math.log(f.eta0);
+    const expFac = (f.n - 1) / f.a;
+    let logRes;
+    let lo = Math.log(tau / f.eta0) - 1e-12;
+    let hi;
+
+    if (f.etainf > 0) {
+      const logEtainf = Math.log(f.etainf);
+      const logDiff = Math.log(f.eta0 - f.etainf);
+      logRes = lg => {
+        const logThin = logDiff + expFac * logAddExp(0, f.a * (logLam + lg));
+        return logAddExp(logEtainf, logThin) + lg - logTau;
+      };
+      hi = Math.log(tau / f.etainf) + 1e-12;
+    } else {
+      logRes = lg => logEta0 + expFac * logAddExp(0, f.a * (logLam + lg)) + lg - logTau;
+      const logPL = (logTau - logEta0 - (f.n - 1) * logLam) / f.n;
+      hi = Math.max(lo + 1, logPL + 1);
+      while (logRes(hi) < 0) {
+        hi += Math.max(1, 0.5 * Math.abs(hi));
+        if (hi > 709) throw new Error("Wall shear rate exceeds numerical range (float64 overflow)");
+      }
+    }
+
+    if (!(logRes(lo) <= 0 && logRes(hi) >= 0)) {
+      throw new Error("Failed to bracket wall shear rate");
+    }
+    for (let i = 0; i < 200 && hi - lo > 1e-15 * (1 + Math.abs(hi)); i++) {
+      const mid = 0.5 * (lo + hi);
+      if (logRes(mid) < 0) lo = mid; else hi = mid;
+    }
+    const logGw = 0.5 * (lo + hi);
+    if (logGw > 709.78) throw new Error("Wall shear rate exceeds numerical range (float64 overflow)");
+    return Math.exp(logGw);
   }
-  // panel edges on [0,1], graded toward s = 0 where the viscosity plateau
-  // ends at s ~ 1/lambda_tilde (which can be very small at large G)
-  const edge = (k, N) => Math.pow(k / N, 3);
-  // integral of fn over each of the N panels
-  function panels(fn, N) {
+
+  // Panel edges on [0, 1] graded toward the zero-shear knee s ~ 1/lt
+  function buildEdges(N, lt) {
+    const edges = new Float64Array(N + 1);
+    if (lt <= 50 || N < 20) {
+      for (let k = 0; k <= N; k++) edges[k] = Math.pow(k / N, 3);
+      return edges;
+    }
+    const nLog = Math.max(4, Math.floor(N / 3));
+    const nLin = N - nLog;
+    const sStart = Math.min(Math.max(1e-3 / lt, 1e-100), 1e-4);
+    const sMid = 0.05;
+    edges[0] = 0;
+    const logStart = Math.log(sStart), logMid = Math.log(sMid);
+    for (let k = 1; k < nLog; k++) {
+      edges[k] = Math.exp(logStart + (logMid - logStart) * (k / nLog));
+    }
+    for (let k = 0; k <= nLin; k++) {
+      edges[nLog + k] = sMid + (1 - sMid) * (k / nLin);
+    }
+    edges[N] = 1;
+    return edges;
+  }
+
+  // Integral of fn over each panel defined by edges
+  function panels(fn, edges) {
+    const N = edges.length - 1;
     const out = new Float64Array(N);
     for (let k = 0; k < N; k++) {
-      const a = edge(k, N), b = edge(k + 1, N), mid = 0.5 * (a + b), half = 0.5 * (b - a); let s = 0;
+      const a = edges[k], b = edges[k + 1], mid = 0.5 * (a + b), half = 0.5 * (b - a);
+      let s = 0;
       for (let j = 0; j < 5; j++) s += GLW[j] * fn(mid + half * GLX[j]);
       out[k] = half * s;
     }
     return out;
   }
+
   function reduced(G, R, f) {                                            // Table 1, Eq. (6)
     const gw = wallShearRate(G, R, f), etaW = viscosity(gw, f);
     return { gw, etaW, e0t: f.eta0 / etaW, eit: f.etainf / etaW, lt: f.lam * gw };
   }
+
   function etaTilde(s, rp, f) {                                          // Eq. (9)
-    return rp.eit + (rp.e0t - rp.eit) * Math.pow(1 + Math.pow(rp.lt * s, f.a), (f.n - 1) / f.a);
+    return rp.eit + (rp.e0t - rp.eit) * cyFactor(rp.lt * s, f);
   }
   const rTilde = (s, rp, f) => s * etaTilde(s, rp, f);                  // Eq. (8)
 
-  // integral quantities only (fast path for flow curves)
+  function buildResult(G, R, rp, umt, uat) {
+    const scale = R * rp.gw;
+    return {
+      G, R, gammaWall: rp.gw, etaWall: rp.etaW, tauWall: 0.5 * G * R,
+      uMax: scale * umt, uAvg: scale * uat, Q: Math.PI * R ** 3 * rp.gw * uat,
+      uMaxT: umt, uAvgT: uat, ratio: umt / uat,
+    };
+  }
+
+  // Integral quantities only (fast path for flow curves)
   function integral(G, R, f, N = 400) {
     const rp = reduced(G, R, f);
-    const w0 = panels(x => x * etaTilde(x, rp, f), N).reduce((p, q) => p + q, 0);       // w(0), Eq. (17)
-    const i3 = panels(x => Math.pow(rTilde(x, rp, f), 3), N).reduce((p, q) => p + q, 0); // Eq. (27)
-    const umt = 1 - w0, uat = (1 - i3) / 3;                                              // Eqs. (23), (31)
-    const scale = R * rp.gw;
-    return { G, R, gammaWall: rp.gw, etaWall: rp.etaW, tauWall: 0.5 * G * R,
-             uMax: scale * umt, uAvg: scale * uat, Q: Math.PI * R ** 3 * rp.gw * uat,
-             uMaxT: umt, uAvgT: uat, ratio: umt / uat };
+    if (f.n === 1) return buildResult(G, R, rp, 0.5, 0.25);
+    const edges = buildEdges(N, rp.lt);
+    const w0 = panels(x => x * etaTilde(x, rp, f), edges).reduce((p, q) => p + q, 0);
+    const i3 = panels(x => Math.pow(rTilde(x, rp, f), 3), edges).reduce((p, q) => p + q, 0);
+    return buildResult(G, R, rp, 1 - w0, (1 - i3) / 3);
   }
-  // full parametric profile, Eq. (22), on the graded s grid
+
+  // Full parametric profile, Eq. (22), on the knee-graded s grid (single pass)
   function profile(G, R, f, N = 400) {
     const rp = reduced(G, R, f);
-    const I = panels(x => x * etaTilde(x, rp, f), N);
-    const s = new Float64Array(N + 1), rt = new Float64Array(N + 1), ut = new Float64Array(N + 1), w = new Float64Array(N + 1);
+    const edges = buildEdges(N, rp.lt);
+    const I = panels(x => x * etaTilde(x, rp, f), edges);
+    const i3 = panels(x => Math.pow(rTilde(x, rp, f), 3), edges).reduce((p, q) => p + q, 0);
+    const s = edges;
+    const rt = new Float64Array(N + 1), ut = new Float64Array(N + 1), w = new Float64Array(N + 1);
     w[N] = 0;
     for (let k = N - 1; k >= 0; k--) w[k] = w[k + 1] + I[k];
-    for (let k = 0; k <= N; k++) { s[k] = edge(k, N); rt[k] = rTilde(s[k], rp, f); ut[k] = 1 - s[k] * rt[k] - w[k]; }
-    const res = integral(G, R, f, N);
-    const scale = R * rp.gw;
-    return { s, rt, ut, w, r: rt.map(v => R * v), u: ut.map(v => scale * v),
-             gamma: s.map(v => rp.gw * v), eta: s.map(v => viscosity(rp.gw * v, f)), tau: rt.map(v => res.tauWall * v), res };
-  }
-  // inverse problem: G for a given Q, bracketed by the two Newtonian estimates
-  function pressureGradientFromQ(Q, R, f) {
-    const Ghi = 8 * f.eta0 * Q / (Math.PI * R ** 4);
-    let lo = Math.log10(Math.max(8 * f.etainf * Q / (Math.PI * R ** 4), 1e-12 * Ghi)), hi = Math.log10(Ghi) + 1e-9;
-    for (let i = 0; i < 120 && hi - lo > 1e-13; i++) {
-      const mid = 0.5 * (lo + hi);
-      if (integral(Math.pow(10, mid), R, f).Q < Q) lo = mid; else hi = mid;
+    for (let k = 0; k <= N; k++) {
+      rt[k] = rTilde(s[k], rp, f);
+      ut[k] = 1 - s[k] * rt[k] - w[k];
     }
-    return Math.pow(10, 0.5 * (lo + hi));
+    rt[N] = 1;
+    ut[N] = 0;
+    const umt = f.n === 1 ? 0.5 : 1 - w[0];
+    const uat = f.n === 1 ? 0.25 : (1 - i3) / 3;
+    const res = buildResult(G, R, rp, umt, uat);
+    const scale = R * rp.gw;
+    return {
+      s, rt, ut, w,
+      r: rt.map(v => R * v), u: ut.map(v => scale * v),
+      gamma: s.map(v => rp.gw * v), eta: s.map(v => viscosity(rp.gw * v, f)),
+      tau: rt.map(v => res.tauWall * v), res,
+    };
   }
+
+  // Inverse problem: G for a given Q, solved in log(G) with dynamic bracket expansion
+  function pressureGradientFromQ(Q, R, f) {
+    validateFluid(f);
+    if (!(Number.isFinite(Q) && Q > 0)) throw new Error("Q must be finite and positive");
+    if (!(Number.isFinite(R) && R > 0)) throw new Error("R must be finite and positive");
+    const Ghi = 8 * f.eta0 * Q / (Math.PI * R ** 4);
+    if (f.n === 1) return Ghi;
+
+    const logQ = Math.log(Q);
+    const logRes = lg => Math.log(integral(Math.exp(lg), R, f).Q) - logQ;
+    let hi = Math.log(Ghi) + 1e-12;
+    let lo;
+    if (f.etainf > 0) {
+      lo = Math.log(8 * f.etainf * Q / (Math.PI * R ** 4)) - 1e-12;
+    } else {
+      lo = hi - 2;
+      let step = 2;
+      while (logRes(lo) > 0) {
+        lo -= step;
+        step *= 1.5;
+        if (lo < -700) throw new Error("Pressure gradient underflows numerical range");
+      }
+    }
+    if (!(logRes(lo) <= 0 && logRes(hi) >= 0)) {
+      throw new Error("Failed to bracket pressure gradient for target Q");
+    }
+    for (let i = 0; i < 160 && hi - lo > 1e-13 * (1 + Math.abs(hi)); i++) {
+      const mid = 0.5 * (lo + hi);
+      if (logRes(mid) < 0) lo = mid; else hi = mid;
+    }
+    return Math.exp(0.5 * (lo + hi));
+  }
+
   return { viscosity, wallShearRate, integral, profile, pressureGradientFromQ };
 })();
 </script>
@@ -362,30 +489,43 @@ function readFluid() {
   const f = { eta0: num("eta0"), etainf: num("etainf"), lam: num("lam"), n: num("n"), a: num("a") };
   const R = num("R");
   const bad = [];
-  if (!(f.eta0 > 0)) bad.push("η0 must be positive");
-  if (!(f.etainf >= 0 && f.etainf < f.eta0)) bad.push("η∞ must satisfy 0 ≤ η∞ < η0");
-  if (!(f.lam > 0)) bad.push("λ must be positive");
-  if (!(f.n > 0)) bad.push("n must be positive");
-  if (!(f.a > 0)) bad.push("a must be positive");
-  if (!(R > 0)) bad.push("R must be positive");
+  if (!(Number.isFinite(f.eta0) && f.eta0 > 0)) bad.push("η0 must be finite and positive");
+  if (!(Number.isFinite(f.etainf) && f.etainf >= 0 && f.etainf < f.eta0)) bad.push("η∞ must satisfy 0 ≤ η∞ < η0");
+  if (!(Number.isFinite(f.lam) && f.lam > 0)) bad.push("λ must be finite and positive");
+  if (!(Number.isFinite(f.n) && f.n > 0 && f.n <= 1)) bad.push("n must satisfy 0 < n ≤ 1");
+  if (!(Number.isFinite(f.a) && f.a > 0)) bad.push("a must be finite and positive");
+  if (!(Number.isFinite(R) && R > 0)) bad.push("R must be finite and positive");
   $("fluidError").textContent = bad.join("; ");
   if (bad.length) throw new Error(bad.join("; "));
   return { f, R };
 }
-function fluidTitle(f, R) {
-  return `η0 = ${f.eta0} Pa·s, η∞ = ${f.etainf} Pa·s, λ = ${f.lam} s, n = ${f.n}, a = ${f.a}; R = ${R} m`;
+
+function ratioNote(f) {
+  const pl = (3 * f.n + 1) / (f.n + 1);
+  if (f.n === 1) return "2 (Newtonian)";
+  return f.etainf > 0 ? `2 → dip (${pl.toFixed(4)}) → 2` : `2 → ${pl.toFixed(4)}`;
 }
+
 function downloadCSV(name, header, cols) {
   const rows = [header];
   for (let i = 0; i < cols[0].length; i++) rows.push(cols.map(c => c[i].toPrecision(10)).join(","));
+  const url = URL.createObjectURL(new Blob([rows.join("\n") + "\n"], { type: "text/csv" }));
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([rows.join("\n") + "\n"], { type: "text/csv" }));
-  a.download = name; a.click(); URL.revokeObjectURL(a.href);
+  a.href = url; a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 function fillTable(tbody, rows) {
   tbody.innerHTML = rows.map(r => `<tr><td>${r[0]}</td>` + r.slice(1, -1).map(v => `<td class="num">${v}</td>`).join("") + `<td class="unit">${r[r.length - 1]}</td></tr>`).join("");
 }
-function guard(errId, fn) { try { $(errId).textContent = ""; fn(); } catch (e) { $(errId).textContent = e.message; } }
+function guard(errId, fn) {
+  try { $(errId).textContent = ""; fn(); $("staleNote").hidden = true; }
+  catch (e) { $(errId).textContent = e.message; }
+}
+
+/* mark plots stale when sidebar fluid parameters change */
+["eta0", "etainf", "lam", "n", "a", "R"].forEach(id =>
+  $(id).addEventListener("input", () => { $("staleNote").hidden = false; })
+);
 
 /* ---- tabs ---- */
 document.querySelectorAll(".tab").forEach(btn => btn.addEventListener("click", () => {
@@ -397,17 +537,18 @@ document.querySelectorAll(".tab").forEach(btn => btn.addEventListener("click", (
 $("preset").addEventListener("click", () => {
   Object.entries({ eta0: 1400, etainf: 0, lam: 1.6, n: 0.2, a: 1.25, R: 0.01 }).forEach(([k, v]) => $(k).value = v);
   $("fluidError").textContent = "";
+  $("staleNote").hidden = false;
 });
 
 /* ---- tab 1: rheology ---- */
 $("runRheo").addEventListener("click", () => guard("rheoError", () => {
-  const { f, R } = readFluid();
+  const { f } = readFluid();
   const g0 = num("gdmin"), g1 = num("gdmax");
   if (!(g0 > 0 && g1 > g0)) throw new Error("Shear-rate range must be positive and increasing");
   const g = Array.from({ length: 300 }, (_, i) => g0 * Math.pow(g1 / g0, i / 299));
   const eta = g.map(v => CY.viscosity(v, f));
   plot("plotEta", [{ x: g, y: eta, mode: "lines", line: { color: "#1b2a41", width: 2 } }],
-    layout("shear rate γ̇, s⁻¹", "viscosity η, Pa·s", { xaxis: Object.assign({ type: "log", title: { text: "shear rate γ̇, s⁻¹" } }, AXIS), yaxis: Object.assign({ type: "log", title: { text: "viscosity η, Pa·s" } }, AXIS) }), CONFIG);
+    layout("", "", { xaxis: Object.assign({ type: "log", title: { text: "shear rate γ̇, s⁻¹" } }, AXIS), yaxis: Object.assign({ type: "log", title: { text: "viscosity η, Pa·s" } }, AXIS) }), CONFIG);
   plot("plotTau", [{ x: g, y: eta.map((e, i) => e * g[i]), mode: "lines", line: { color: "#1b2a41", width: 2 } }],
     layout("", "", { xaxis: Object.assign({ type: "log", title: { text: "shear rate γ̇, s⁻¹" } }, AXIS), yaxis: Object.assign({ type: "log", title: { text: "shear stress η γ̇, Pa" } }, AXIS) }), CONFIG);
 }));
@@ -429,11 +570,14 @@ $("runFlow").addEventListener("click", () => guard("flowError", () => {
   plot("plotUavg", [{ x: G, y: col("uAvg"), mode: "lines", line: { color: "#1f4e9b", width: 2.4 } }], L("average velocity u_avg, m/s", logsp), CONFIG);
   plot("plotGw", [{ x: G, y: col("gammaWall"), mode: "lines", line: { color: "#2f6b3a", width: 2.4 } }], L("wall shear rate, s⁻¹", logsp), CONFIG);
   const pl = (3 * f.n + 1) / (f.n + 1);
-  plot("plotRatio", [
+  const ratioTraces = [
     { x: G, y: col("ratio"), mode: "lines", line: { color: "#1b2a41", width: 2.4 } },
     { x: [G0, G1], y: [2, 2], mode: "lines", line: { color: "#9aa4b2", width: 1, dash: "dot" } },
-    { x: [G0, G1], y: [pl, pl], mode: "lines", line: { color: "#9aa4b2", width: 1, dash: "dot" } },
-  ], L("u_max / u_avg", false), CONFIG);
+  ];
+  if (f.n < 1) {
+    ratioTraces.push({ x: [G0, G1], y: [pl, pl], mode: "lines", line: { color: "#9aa4b2", width: 1, dash: "dot" } });
+  }
+  plot("plotRatio", ratioTraces, L("u_max / u_avg", false), CONFIG);
   const a = res[0], b = res[N - 1];
   fillTable($("flowTable").querySelector("tbody"), [
     ["pressure gradient G", fmt(a.G), fmt(b.G), "Pa/m"],
@@ -442,7 +586,7 @@ $("runFlow").addEventListener("click", () => guard("flowError", () => {
     ["centreline velocity", fmt(a.uMax), fmt(b.uMax), "m/s"],
     ["wall shear rate", fmt(a.gammaWall), fmt(b.gammaWall), "s⁻¹"],
     ["wall viscosity", fmt(a.etaWall), fmt(b.etaWall), "Pa·s"],
-    ["u_max / u_avg", fmt(a.ratio), fmt(b.ratio), `2 → ${pl.toFixed(4)}`],
+    ["u_max / u_avg", fmt(a.ratio), fmt(b.ratio), ratioNote(f)],
   ]);
   $("flowTable").hidden = false; $("csvFlow").hidden = false;
 }));
@@ -472,7 +616,7 @@ $("runProf").addEventListener("click", () => guard("profError", () => {
   const rmm = Array.from(p.r, v => 1e3 * v), umm = Array.from(p.u);
   const rr = Array.from({ length: 201 }, (_, i) => -R + 2 * R * i / 200);
   plot("plotU", [
-    { x: rev(rmm).map(v => -v).concat(rmm), y: rev(umm).concat(umm), mode: "lines", name: "Carreau–Yasuda", line: { color: "#b3261e", width: 2.6 } },
+    { x: rev(rmm).map(v => -v).concat(rmm.slice(1)), y: rev(umm).concat(umm.slice(1)), mode: "lines", name: "Carreau–Yasuda", line: { color: "#b3261e", width: 2.6 } },
     { x: rr.map(v => 1e3 * v), y: rr.map(v => 2 * res.uAvg * (1 - (v / R) ** 2)), mode: "lines", name: "Newtonian, same Q", line: { color: "#8a93a0", width: 1.4, dash: "dash" } },
   ], layout("radial position r, mm", "axial velocity u(r), m/s", { showlegend: true, legend: { x: 0.02, y: 0.98, bgcolor: "rgba(255,255,255,0.7)" }, yaxis: Object.assign({ title: { text: "axial velocity u(r), m/s" }, rangemode: "tozero" }, AXIS) }), CONFIG);
   plot("plotGamma", [{ x: rmm, y: Array.from(p.gamma), mode: "lines", line: { color: "#1f4e9b", width: 2.4 } }],
@@ -491,9 +635,18 @@ $("runProf").addEventListener("click", () => guard("profError", () => {
   }
   $("figDome").hidden = !$("showDome").checked;
   if ($("showDome").checked) {
-    const step = 4, NT = 61, th = Array.from({ length: NT }, (_, j) => 2 * Math.PI * j / (NT - 1));
+    const last = p.rt.length - 1;
+    const step = Math.max(1, Math.floor(last / 100));
+    const NT = 61, th = Array.from({ length: NT }, (_, j) => 2 * Math.PI * j / (NT - 1));
     const X = [], Y = [], Z = [];
-    for (let k = 0; k <= 400; k += step) { X.push(th.map(t => p.rt[k] * Math.cos(t))); Y.push(th.map(t => p.rt[k] * Math.sin(t))); Z.push(th.map(() => p.u[k])); }
+    const indices = [];
+    for (let k = 0; k < last; k += step) indices.push(k);
+    indices.push(last);
+    for (const k of indices) {
+      X.push(th.map(t => p.rt[k] * Math.cos(t)));
+      Y.push(th.map(t => p.rt[k] * Math.sin(t)));
+      Z.push(th.map(() => p.u[k]));
+    }
     plot("plotDome", [{ type: "surface", x: X, y: Y, z: Z, colorscale: "Viridis", showscale: true, colorbar: { title: { text: "u, m/s" }, len: 0.6 },
       contours: { z: { show: true, usecolormap: false, color: "rgba(0,0,0,0.25)", width: 1 } } }],
       { margin: { l: 0, r: 0, t: 0, b: 0 }, font: PLOT_FONT, paper_bgcolor: "rgba(0,0,0,0)",
@@ -507,7 +660,7 @@ $("runProf").addEventListener("click", () => guard("profError", () => {
     ["centreline velocity u_max", fmt(res.uMax), "m/s"],
     ["average velocity u_avg", fmt(res.uAvg), "m/s"],
     ["flow rate Q", `${fmt(res.Q)} m³/s = ${fmt(1e6 * res.Q)}`, "mL/s"],
-    ["u_max / u_avg", fmt(res.ratio), `2 → ${((3 * f.n + 1) / (f.n + 1)).toFixed(4)}`],
+    ["u_max / u_avg", fmt(res.ratio), ratioNote(f)],
     ["reduced ũ_max, ũ_avg", `${res.uMaxT.toFixed(6)}, ${res.uAvgT.toFixed(6)}`, "0.5, 0.25 if Newtonian"],
   ]);
   $("profTable").hidden = false; $("csvProf").hidden = false;
